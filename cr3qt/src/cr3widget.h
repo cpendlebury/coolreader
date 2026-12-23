@@ -191,6 +191,7 @@ class CR3View : public QWidget, public LVDocViewCallback
         bool endSelection( ldomXPointer p );
         bool updateSelection( ldomXPointer p );
         void checkFontLanguageCompatibility();
+        bool handleTouchDrag( QMouseEvent * event );
 
         DocViewData * _data; // to hide non-qt implementation
         LVDocView * _docview;
@@ -211,6 +212,10 @@ class CR3View : public QWidget, public LVDocViewCallback
         QString _cssDir;
         QString _bookmarkDir;
         bool _editMode;
+        bool _touchDragActive;
+        bool _touchPageFlipped;
+        int _touchDragDistance;
+        QPoint _touchLastPos;
         int _lastBatteryState;
         int _lastBatteryChargingConn;
         int _lastBatteryChargeLevel;

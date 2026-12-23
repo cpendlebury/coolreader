@@ -35,6 +35,7 @@
 #if QT_VERSION >= 0x050000
 #include <QResizeEvent>
 #include <QtGui/QScreen>
+#include <QtGui/QTouchDevice>
 #include <QtWidgets/QScrollBar>
 #include <QtWidgets/QMenu>
 #include <QtWidgets/QStyleFactory>
@@ -337,6 +338,7 @@ CR3View::CR3View( QWidget *parent)
         , _normalCursor(Qt::ArrowCursor), _linkCursor(Qt::PointingHandCursor)
         , _selCursor(Qt::IBeamCursor), _waitCursor(Qt::WaitCursor)
         , _selecting(false), _selected(false), _editMode(false)
+        , _touchDragActive(false), _touchPageFlipped(false), _touchDragDistance(0)
         , _lastBatteryState(CR_BATTERY_STATE_NO_BATTERY)
         , _lastBatteryChargingConn(CR_BATTERY_CHARGER_NO)
         , _lastBatteryChargeLevel(0)
@@ -1074,8 +1076,69 @@ bool CR3View::isPointInsideSelection( QPoint pos )
     return _selRange.isInside( p );
 }
 
+static bool isTouchLikeEvent( QMouseEvent * event )
+{
+#if QT_VERSION >= QT_VERSION_CHECK(5, 3, 0)
+    if ( event->source() == Qt::MouseEventSynthesizedBySystem )
+        return true;
+#endif
+    // On X11 the touchscreen often emulates a pointer at the server level, in
+    // which case the events look like real mouse events. Treat unmodified
+    // drags as gestures when a touchscreen is present.
+    if ( event->modifiers() & ( Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier ) )
+        return false;
+#if QT_VERSION >= 0x050000
+    const QList<const QTouchDevice *> devices = QTouchDevice::devices();
+    for ( const QTouchDevice * dev : devices ) {
+        if ( dev->type() == QTouchDevice::TouchScreen )
+            return true;
+    }
+#endif
+    return false;
+}
+
+/// returns true if the event was consumed as a touch scroll gesture
+bool CR3View::handleTouchDrag( QMouseEvent * event )
+{
+    const int startThreshold = 20;   // px before a drag becomes a scroll
+    const int pageThreshold = 80;    // px per page flip
+    const int lineThreshold = 24;    // px per line in scroll view
+    _touchDragDistance += event->y() - _touchLastPos.y();
+    _touchLastPos = event->pos();
+    if ( !_touchDragActive && qAbs( _touchDragDistance ) >= startThreshold ) {
+        _touchDragActive = true;
+        clearSelection();
+    }
+    if ( !_touchDragActive )
+        return false;
+    if ( _docview->getViewMode() == DVM_SCROLL ) {
+        while ( _touchDragDistance <= -lineThreshold ) {
+            doCommand( DCMD_LINEDOWN, 1 );
+            _touchDragDistance += lineThreshold;
+        }
+        while ( _touchDragDistance >= lineThreshold ) {
+            doCommand( DCMD_LINEUP, 1 );
+            _touchDragDistance -= lineThreshold;
+        }
+    } else if ( !_touchPageFlipped ) {
+        if ( _touchDragDistance <= -pageThreshold ) {
+            doCommand( DCMD_PAGEDOWN, 1 );
+            _touchPageFlipped = true;
+        } else if ( _touchDragDistance >= pageThreshold ) {
+            doCommand( DCMD_PAGEUP, 1 );
+            _touchPageFlipped = true;
+        }
+    }
+    event->accept();
+    return true;
+}
+
 void CR3View::mouseMoveEvent ( QMouseEvent * event )
 {
+    if ( ( event->buttons() & Qt::LeftButton ) && isTouchLikeEvent( event )
+            && handleTouchDrag( event ) ) {
+        return;
+    }
     //bool left = (event->buttons() & Qt::LeftButton);
     //bool right = (event->buttons() & Qt::RightButton);
     //bool mid = (event->buttons() & Qt::MidButton);
@@ -1218,6 +1281,10 @@ void CR3View::checkFontLanguageCompatibility()
 
 void CR3View::mousePressEvent ( QMouseEvent * event )
 {
+    _touchDragActive = false;
+    _touchPageFlipped = false;
+    _touchDragDistance = 0;
+    _touchLastPos = event->pos();
     bool left = event->button() == Qt::LeftButton;
     //bool right = event->button() == Qt::RightButton;
     bool mid = event->button() == Qt::MiddleButton;
@@ -1262,6 +1329,15 @@ void CR3View::mousePressEvent ( QMouseEvent * event )
 
 void CR3View::mouseReleaseEvent ( QMouseEvent * event )
 {
+    if ( _touchDragActive ) {
+        _touchDragActive = false;
+        _touchPageFlipped = false;
+        _touchDragDistance = 0;
+        event->accept();
+        return;
+    }
+    _touchPageFlipped = false;
+    _touchDragDistance = 0;
     bool left = event->button() == Qt::LeftButton;
     //bool right = event->button() == Qt::RightButton;
     //bool mid = event->button() == Qt::MidButton;
