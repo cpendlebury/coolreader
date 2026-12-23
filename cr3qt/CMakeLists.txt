@@ -196,6 +196,11 @@ if( ${GUI} STREQUAL QT6 )
     SET (EXTRA_LIBS ${STD_LIBS} Qt6::Core Qt6::Gui Qt6::Widgets )
 endif( ${GUI} STREQUAL QT6 )
 
+# musl libc does not ship gettext; link the standalone libintl when present
+find_library(INTL_LIBRARY NAMES intl)
+if(INTL_LIBRARY)
+    SET (EXTRA_LIBS ${EXTRA_LIBS} ${INTL_LIBRARY} )
+endif()
 
 TARGET_LINK_LIBRARIES(cr3 crengine tinydict ${EXTRA_LIBS})
 
